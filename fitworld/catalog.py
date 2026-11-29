@@ -428,9 +428,9 @@ def create_exercise(connection, user_id, name, description, muscle_group, equipm
 
     except sqlite3.IntegrityError:
         raise ValidationError({"name": "You already have an exercise with this name."})
-    return connection.execute(
+    return dict(connection.execute(
         "SELECT * FROM exercises WHERE id = ?", (cursor.lastrowid,)
-    ).fetchone()
+    ).fetchone())
 
 
 def create_workout(connection, user_id, name, description, intensity, minutes, category, exercises):
@@ -501,7 +501,7 @@ def create_workout(connection, user_id, name, description, intensity, minutes, c
 
     except sqlite3.IntegrityError:
         raise ValidationError({"name": "You already have workout with this name."})
-    return connection.execute("SELECT * FROM workouts WHERE id = ?", (cursor.lastrowid,)).fetchone()
+    return dict(connection.execute("SELECT * FROM workouts WHERE id = ?", (cursor.lastrowid,)).fetchone())
 
 
 def delete_workout(connection, user_id, workout_id):

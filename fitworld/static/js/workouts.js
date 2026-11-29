@@ -257,7 +257,8 @@ $("#create-workout-form").addEventListener("submit", (event) =>
     await api("workouts/custom", "POST", { ...data, exercises });
     $("#create-workout-dialog").close();
     notify("Workout saved to your library.");
-    refreshPlans().catch(showError);
+    await refreshPlans().catch(showError);
+    initWorkoutLogging(allWorkouts);  // ← add this line
   }),
 );
 boot().catch(showError);
