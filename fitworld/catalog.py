@@ -152,7 +152,7 @@ def seed_catalog(connection):
     with connection:
         for name, category, intensity, minutes, description, exercises in STARTERS:
             created = connection.execute(
-                "INSERT INTO workouts (name, category, intensity, estimated_minutes, description, image_path) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING",
+                "INSERT INTO workouts (name, category, intensity, estimated_minutes, description, image_path) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 (name, category, intensity, minutes, description, f"/static/art/{category}.svg"),
             ).rowcount
             workout_id = connection.execute(
