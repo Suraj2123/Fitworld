@@ -258,7 +258,7 @@ $("#create-workout-form").addEventListener("submit", (event) =>
     $("#create-workout-dialog").close();
     notify("Workout saved to your library.");
     await refreshPlans().catch(showError);
-    initWorkoutLogging(allWorkouts);  // ← add this line
+    initWorkoutLogging(allWorkouts); // ← add this line
   }),
 );
 boot().catch(showError);
