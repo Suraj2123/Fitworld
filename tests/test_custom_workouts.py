@@ -84,7 +84,11 @@ class CustomWorkoutTest(AppCase):
     def test_custom_workout_rejects_invalid_exercise_entry(self):
         exercise_id = self.custom_exercise().json["exercise"]["id"]
         for changes in (
-            {"exercises": [{"exercise_id": exercise_id, "suggested_sets": 0, "suggested_reps": 10}]},
+            {
+                "exercises": [
+                    {"exercise_id": exercise_id, "suggested_sets": 0, "suggested_reps": 10}
+                ]
+            },
             {"exercises": [{"exercise_id": exercise_id, "suggested_sets": 3}]},
             {"exercises": ["not a dict"]},
         ):
@@ -123,9 +127,7 @@ class CustomWorkoutTest(AppCase):
         self.create_account(other, "other@example.com")
         exercise_id = self.custom_exercise().json["exercise"]["id"]
         workout_id = self.custom_workout(exercise_id).json["workout"]["id"]
-        response = self.write(
-            f"workouts/{workout_id}", method="DELETE", client=other
-        )
+        response = self.write(f"workouts/{workout_id}", method="DELETE", client=other)
         self.assertEqual(response.status_code, 404)
 
     def test_custom_exercises_are_private(self):
