@@ -1,6 +1,5 @@
 """Shared catalog and routine enrollment; starter data never includes user history."""
 
-import sqlite3
 from datetime import date, timedelta
 
 from werkzeug.exceptions import BadRequest, NotFound
@@ -156,7 +155,7 @@ def seed_catalog(connection):
                 (name, category, intensity, minutes, description, f"/static/art/{category}.svg"),
             ).rowcount
             workout_id = connection.execute(
-                "SELECT id FROM workouts WHERE name=?", (name,)
+                "SELECT id FROM workouts WHERE user_id IS NULL AND name=?", (name,)
             ).fetchone()[0]
             for position, (exercise, muscle, equipment, sets, reps, seconds) in enumerate(
                 exercises, 1
@@ -167,7 +166,8 @@ def seed_catalog(connection):
                 )
                 if created:
                     exercise_id = connection.execute(
-                        "SELECT id FROM exercises WHERE name=? COLLATE NOCASE", (exercise,)
+                        "SELECT id FROM exercises WHERE user_id IS NULL AND name=? COLLATE NOCASE",
+                        (exercise,),
                     ).fetchone()[0]
                     connection.execute(
                         "INSERT INTO workout_exercises (workout_id, exercise_id, position, suggested_sets, suggested_reps, suggested_seconds) VALUES (?, ?, ?, ?, ?, ?)",
@@ -185,7 +185,7 @@ def seed_catalog(connection):
                 for week in range(1, 5):
                     for day, workout in schedule:
                         workout_id = connection.execute(
-                            "SELECT id FROM workouts WHERE name=?", (workout,)
+                            "SELECT id FROM workouts WHERE user_id IS NULL AND name=?", (workout,)
                         ).fetchone()[0]
                         connection.execute(
                             "INSERT INTO routine_workouts (routine_id, workout_id, week_number, day_of_week) VALUES (?, ?, ?, ?)",
@@ -194,9 +194,15 @@ def seed_catalog(connection):
 
 
 def workouts(connection, user, query=""):
-    rows = [dict(row) for row in connection.execute("SELECT * FROM workouts ORDER BY name")]
+    rows = [
+        dict(row)
+        for row in connection.execute(
+            "SELECT * FROM workouts WHERE user_id IS NULL OR user_id=? ORDER BY name", (user["id"],)
+        )
+    ]
     prescriptions = connection.execute(
-        "SELECT we.*, e.name, e.muscle_group, e.equipment FROM workout_exercises we JOIN exercises e ON e.id=we.exercise_id ORDER BY we.workout_id, we.position"
+        "SELECT we.*, e.name, e.muscle_group, e.equipment FROM workout_exercises we JOIN exercises e ON e.id=we.exercise_id JOIN workouts w ON w.id=we.workout_id WHERE (w.user_id IS NULL OR w.user_id=?) AND (e.user_id IS NULL OR e.user_id=?) ORDER BY we.workout_id, we.position",
+        (user["id"], user["id"]),
     ).fetchall()
     by_workout = {}
     for row in prescriptions:
@@ -259,30 +265,14 @@ def workouts(connection, user, query=""):
     return sorted(result, key=lambda workout: (-workout["recommendation_score"], workout["name"]))
 
 
-def workout_detail(connection, workout_id):
+def workout_detail(connection, workout_id, user_id=None):
     # Catalog reading is shared by the detail page and the log validator.
-    for workout in workouts(connection, {"id": -1}):
+    for workout in workouts(connection, {"id": user_id if user_id is not None else -1}):
         if workout["id"] == workout_id:
             return workout
     raise NotFound("This workout is no longer in the catalog.")
 
 
-# Currently only gets catalog exercises
-# def exercises(connection, query=""):
-#     """Exercise guides are searchable even before a workout references them."""
-#     term = query.casefold()
-#     return [
-#         dict(row)
-#         for row in connection.execute("SELECT * FROM exercises ORDER BY name COLLATE NOCASE, id")
-#         if term
-#         in " ".join(
-#             row[key] or "" for key in ("name", "description", "muscle_group", "equipment")
-#         ).casefold()
-#     ]
-
-
-# Get catalog exercises
-# Also get user created workouts, with user_id
 def exercises(connection, user_id, query=""):
     term = query.casefold()
     return [
@@ -445,8 +435,7 @@ def create_workout(connection, user_id, name, description, intensity, minutes, c
             # Exercise_id passes in 2**53 as maxmimum since JavaScript can't handle higher integers
             exercise_id = entry.number("exercise_id", "exercise", 1, 2**53, integer=True)
             # sets will not be higher than 100
-            # SETS WILL NOT BE USED
-            # suggested_sets = entry.number("suggested_sets", "sets", 1, 100, integer=True)
+            entry.number("suggested_sets", "sets", 1, 100, integer=True)
             suggested_reps = (
                 # reps will not be higher than 10000
                 entry.number("suggested_reps", "reps", 1, 10000, integer=True)
