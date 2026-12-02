@@ -141,6 +141,7 @@ async function refreshPlans() {
     api("exercises"),
   ]);
   allWorkouts = workouts.workouts;
+  initWorkoutLogging(allWorkouts);
   allExercises = exercises.exercises;
   plans = routines.routines;
   active = routines.current;
@@ -195,7 +196,6 @@ async function boot() {
     recap.append(group);
   });
   await refreshPlans();
-  initWorkoutLogging(allWorkouts);
 }
 
 // Open/close create exercise dialog
@@ -233,12 +233,23 @@ $("#add-exercise-row").addEventListener("click", () => {
     option.textContent = exercise.name;
     select.append(option);
   });
+  select.setAttribute("aria-label", "Exercise");
   row.append(
     select,
-    Object.assign(el("input"), { type: "number", placeholder: "Sets", min: 1, max: 100 }),
+    Object.assign(el("input"), {
+      type: "number",
+      placeholder: "Sets",
+      min: 1,
+      max: 20,
+      value: "1",
+      required: true,
+    }),
     Object.assign(el("input"), { type: "number", placeholder: "Reps", min: 1, max: 10000 }),
     Object.assign(el("input"), { type: "number", placeholder: "Seconds", min: 1, max: 86400 }),
   );
+  row
+    .querySelectorAll("input")
+    .forEach((input) => input.setAttribute("aria-label", input.placeholder));
   $("#workout-exercises-list").append(row);
 });
 
@@ -258,7 +269,6 @@ $("#create-workout-form").addEventListener("submit", (event) =>
     $("#create-workout-dialog").close();
     notify("Workout saved to your library.");
     await refreshPlans().catch(showError);
-    initWorkoutLogging(allWorkouts); // ← add this line
   }),
 );
 boot().catch(showError);

@@ -1,6 +1,6 @@
 import { el, empty, number, mass, badge, removeEntry } from "./client.js";
 
-export function renderWorkouts(container, data) {
+export function renderWorkouts(container, data, onEdit, onReuse) {
   container.replaceChildren();
   if (!data.workouts.length)
     return empty(container, "A fresh page. Log your first workout whenever you’re ready.");
@@ -35,6 +35,28 @@ export function renderWorkouts(container, data) {
       details.append(list);
       card.append(details);
     }
+    if (
+      (onEdit || onReuse) &&
+      workout.workout_id === null &&
+      !workout.scheduled_workout_id &&
+      !workout.exercises.length &&
+      !workout.muscle_groups.length
+    ) {
+      if (onEdit) {
+        const edit = el("button", "text-button", "Edit workout");
+        edit.type = "button";
+        edit.setAttribute("aria-label", `Edit ${workout.workout_name}`);
+        edit.addEventListener("click", () => onEdit(workout));
+        card.append(edit);
+      }
+      if (onReuse) {
+        const reuse = el("button", "text-button", "Use as new workout");
+        reuse.type = "button";
+        reuse.setAttribute("aria-label", `Use ${workout.workout_name} as a new workout`);
+        reuse.addEventListener("click", () => onReuse(workout));
+        card.append(reuse);
+      }
+    }
     const remove = el("button", "text-button remove-entry", "Remove workout");
     remove.type = "button";
     remove.setAttribute(
@@ -54,9 +76,26 @@ export function renderWorkouts(container, data) {
   });
 }
 
-export function renderMeals(container, data, onReuse) {
+export function renderMeals(container, data, onReuse, onEdit, onFavorite) {
   container.replaceChildren();
   if (!data.meals.length) return empty(container, "No food logged for this day yet.");
+  const categories = {
+    breakfast: "Breakfast",
+    lunch: "Lunch",
+    dinner: "Dinner",
+    snack: "Snacks",
+    uncategorized: "Uncategorized",
+  };
+  const groups = new Map();
+  if (!data.showDates) {
+    Object.entries(categories).forEach(([key, label]) => {
+      if (!data.meals.some((meal) => (meal.meal_category || "uncategorized") === key)) return;
+      const section = el("section", "meal-category-group");
+      section.append(el("h3", "nutrition-heading", label));
+      groups.set(key, section);
+      container.append(section);
+    });
+  }
   data.meals.forEach((meal) => {
     const card = el("article", "entry-card");
     const heading = el("div", "entry-heading");
@@ -65,6 +104,11 @@ export function renderMeals(container, data, onReuse) {
       el("span", "badge", `${number(meal.calories)} kcal`),
     );
     card.append(heading);
+    if (data.showDates) {
+      const date = el("a", "text-link", meal.consumed_on);
+      date.href = `/home?date=${meal.consumed_on}`;
+      card.append(date, el("span", "badge", categories[meal.meal_category] || "Uncategorized"));
+    }
     meal.items.forEach((item) => {
       card.append(
         el(
@@ -85,6 +129,27 @@ export function renderMeals(container, data, onReuse) {
       );
       card.append(el("p", "small muted", parts.join(" · ")));
     });
+    if (onFavorite) {
+      const favorite = el("button", "text-button", "Favorite meal");
+      favorite.type = "button";
+      favorite.setAttribute("aria-label", `Favorite ${meal.meal_name}`);
+      favorite.addEventListener("click", async () => {
+        favorite.disabled = true;
+        try {
+          await onFavorite(meal);
+        } finally {
+          favorite.disabled = false;
+        }
+      });
+      card.append(favorite);
+    }
+    if (onEdit) {
+      const edit = el("button", "text-button", "Edit meal");
+      edit.type = "button";
+      edit.setAttribute("aria-label", `Edit ${meal.meal_name}`);
+      edit.addEventListener("click", () => onEdit(meal));
+      card.append(edit);
+    }
     if (onReuse) {
       const reuse = el("button", "text-button", "Use as new meal");
       reuse.type = "button";
@@ -99,12 +164,12 @@ export function renderMeals(container, data, onReuse) {
       removeEntry(
         "meals",
         meal.id,
-        data.date,
+        meal.consumed_on || data.date,
         document.body.dataset.page === "home" ? "#meal-items input" : "#day-heading",
       ),
     );
     card.append(remove);
-    container.append(card);
+    (groups.get(meal.meal_category || "uncategorized") || container).append(card);
   });
 }
 

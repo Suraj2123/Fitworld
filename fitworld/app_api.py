@@ -5,10 +5,19 @@ from functools import wraps
 
 from flask import Blueprint, g, jsonify, request
 
-from . import activity, catalog, custom_catalog, measurements, progress, reports, weekly_goals
+from . import (
+    activity,
+    catalog,
+    custom_catalog,
+    meal_library,
+    measurements,
+    progress,
+    reports,
+    weekly_goals,
+)
 from .api import authenticated, invalid_form, payload
 from .db import get_db
-from .validation import ValidationError, iso_date
+from .validation import Form, ValidationError, iso_date
 
 bp = Blueprint("app_api", __name__, url_prefix="/api")
 bp.register_error_handler(ValidationError, invalid_form)
@@ -175,3 +184,57 @@ def create_custom_workout():
 def remove_custom_workout(workout_id):
     custom_catalog.delete_workout(get_db(), g.user["id"], workout_id)
     return jsonify(deleted=True)
+
+
+@bp.put("/activity/meals/<int:log_id>")
+@onboarded
+def edit_meal(log_id):
+    return jsonify(id=activity.log_meal(get_db(), g.user["id"], payload(), log_id))
+
+
+@bp.get("/foods/recent")
+@onboarded
+def get_recent_foods():
+    return jsonify(foods=reports.recent_foods(get_db(), g.user["id"]))
+
+
+@bp.put("/activity/workouts/<int:log_id>")
+@onboarded
+def edit_workout(log_id):
+    return jsonify(id=activity.edit_manual_workout(get_db(), g.user["id"], log_id, payload()))
+
+
+@bp.get("/meals/favorites")
+@onboarded
+def get_favorite_meals():
+    return jsonify(meals=meal_library.favorites(get_db(), g.user["id"]))
+
+
+@bp.post("/meals/favorites")
+@onboarded
+def save_favorite_meal():
+    return jsonify(id=meal_library.save_favorite(get_db(), g.user["id"], payload())), 201
+
+
+@bp.delete("/meals/favorites/<int:favorite_id>")
+@onboarded
+def remove_favorite_meal(favorite_id):
+    meal_library.delete_favorite(get_db(), g.user["id"], favorite_id)
+    return jsonify(deleted=True)
+
+
+@bp.get("/activity/meals")
+@onboarded
+def get_meal_history():
+    form = Form(request.args)
+    query = form.text("q", "Search", 200, minimum=0) if "q" in request.args else ""
+    page = form.number("page", "page", 1, 1000000, integer=True) if "page" in request.args else 1
+    form.finish()
+    start = iso_date(request.args["from"], "from") if request.args.get("from") else ""
+    end = iso_date(request.args["to"], "to") if request.args.get("to") else ""
+    if start and end and start > end:
+        raise ValidationError({"to": "The end date must be on or after the start date."})
+    category = request.args.get("meal_category", "")
+    if category and category not in activity.MEAL_CATEGORIES:
+        raise ValidationError({"meal_category": "Choose a valid meal category."})
+    return jsonify(reports.meal_history(get_db(), g.user["id"], query, start, end, page, category))

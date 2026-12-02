@@ -134,11 +134,13 @@ NUTRIENTS = {
 }
 
 
-def log_meal(connection, user_id, data):
+MEAL_CATEGORIES = {"uncategorized", "breakfast", "lunch", "dinner", "snack"}
+
+
+def validate_meal(data):
     form = Form(data)
     meal_name = form.text("meal_name", "Meal name", 120)
     form.finish()
-    consumed_on = iso_date(data.get("consumed_on"), "consumed_on", historical=True)
     items = data.get("items")
     if not isinstance(items, list) or not 1 <= len(items) <= 50:
         raise ValidationError({"items": "Add between 1 and 50 foods to your meal."})
@@ -158,11 +160,32 @@ def log_meal(connection, user_id, data):
         if entry.errors:
             raise ValidationError(entry.errors)
         values.append((name, serving, servings, calories, *nutrients))
+    return meal_name, values
+
+
+def log_meal(connection, user_id, data, log_id=None):
+    meal_name, values = validate_meal(data)
+    consumed_on = iso_date(data.get("consumed_on"), "consumed_on", historical=True)
+    category = data.get("meal_category", "uncategorized")
+    if not isinstance(category, str) or category not in MEAL_CATEGORIES:
+        raise ValidationError({"meal_category": "Choose a valid meal category."})
     with connection:
-        log_id = connection.execute(
-            "INSERT INTO nutrition_logs (user_id, consumed_on, meal_name, source) VALUES (?, ?, ?, 'manual')",
-            (user_id, consumed_on, meal_name),
-        ).lastrowid
+        connection.execute("BEGIN IMMEDIATE")
+        if log_id is None:
+            log_id = connection.execute(
+                "INSERT INTO nutrition_logs (user_id, consumed_on, meal_name, meal_category, source) VALUES (?, ?, ?, ?, 'manual')",
+                (user_id, consumed_on, meal_name, category),
+            ).lastrowid
+        else:
+            if not connection.execute(
+                "SELECT 1 FROM nutrition_logs WHERE id=? AND user_id=?", (log_id, user_id)
+            ).fetchone():
+                raise NotFound("This meal was not found in your account.")
+            connection.execute(
+                "UPDATE nutrition_logs SET meal_name=?, consumed_on=?, meal_category=? WHERE id=? AND user_id=?",
+                (meal_name, consumed_on, category, log_id, user_id),
+            )
+            connection.execute("DELETE FROM nutrition_items WHERE nutrition_log_id=?", (log_id,))
         connection.executemany(
             "INSERT INTO nutrition_items (nutrition_log_id, food_name, serving_description, servings, calories_per_serving, protein_g_per_serving, carbs_g_per_serving, fat_g_per_serving, sodium_mg_per_serving) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(log_id, *item) for item in values],
@@ -190,3 +213,38 @@ def delete_activity(connection, user_id, kind, log_id):
                 "UPDATE scheduled_workouts SET status=? WHERE id=? AND user_id=? AND status='completed'",
                 ("completed" if completed else "planned", row["scheduled_workout_id"], user_id),
             )
+
+
+def edit_manual_workout(connection, user_id, log_id, data):
+    """Update manual logs only; catalog prescriptions and scheduled logs stay intact."""
+    form = Form(data)
+    name = form.text("workout_name", "Workout name", 120)
+    minutes = form.number("duration_minutes", "workout duration", 1, 1440, integer=True)
+    status = form.choice("status", {"completed", "partial"}, "completed or stopped early")
+    calories = optional_number(form, "estimated_calories", "estimated calories", 50000)
+    notes = form.text("notes", "Notes", 2000, minimum=0) if data.get("notes") is not None else ""
+    form.finish()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM workout_logs WHERE id=? AND user_id=?", (log_id, user_id)
+        ).fetchone()
+        if row is None:
+            raise NotFound("This workout was not found in your account.")
+        has_sets = connection.execute(
+            "SELECT 1 FROM exercise_logs WHERE workout_log_id=?", (log_id,)
+        ).fetchone()
+        snapshot = json.loads(row["muscle_groups_snapshot"] or '{"groups": []}')
+        if (
+            row["workout_id"] is not None
+            or row["scheduled_workout_id"]
+            or has_sets
+            or snapshot["groups"]
+        ):
+            raise Conflict("Only manual workouts without exercise sets can be edited here.")
+        connection.execute(
+            """UPDATE workout_logs SET workout_name=?, duration_seconds=?, status=?,
+                estimated_calories=?, notes=? WHERE id=? AND user_id=?""",
+            (name, minutes * 60, status, calories, notes, log_id, user_id),
+        )
+    return log_id

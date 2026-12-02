@@ -4,7 +4,8 @@ import { mealTotals } from "./meal-draft.js";
 export function initMealComposer() {
   const container = $("#meal-items"),
     form = $("#food-form");
-  let serial = 0;
+  let serial = 0,
+    editing = null;
   function items() {
     return [...container.children].map((row) =>
       Object.fromEntries(
@@ -14,6 +15,9 @@ export function initMealComposer() {
         ]),
       ),
     );
+  }
+  function changed() {
+    form.dispatchEvent(new Event("meal:draft"));
   }
   function update() {
     [...container.children].forEach((row, index) => {
@@ -44,6 +48,7 @@ export function initMealComposer() {
         "Not saved yet. Totals use servings eaten; blank nutrients remain unknown.",
       ),
     );
+    changed();
   }
   function add(item = {}, focus = true) {
     if (container.children.length >= 50) return;
@@ -69,6 +74,11 @@ export function initMealComposer() {
     if (focus) row.querySelector("input").focus();
   }
   function reset() {
+    editing = null;
+    form.dataset.submitLabel = "Save meal";
+    form.querySelector('[type="submit"]').textContent = "Save meal";
+    $("#clear-meal").textContent = "Clear draft";
+    $("#meal-edit-status").textContent = "";
     form.reset();
     container.replaceChildren();
     add({}, false);
@@ -80,29 +90,81 @@ export function initMealComposer() {
     container.querySelector("input").focus();
   });
   reset();
+  function hasDraft() {
+    return (
+      editing ||
+      $("#meal-name").value.trim() ||
+      $("#meal-category").value !== "uncategorized" ||
+      items().some((item) =>
+        Object.entries(item).some(([key, value]) =>
+          key === "servings" ? value !== "1" : value !== "",
+        ),
+      )
+    );
+  }
+  function load(meal, edit = false) {
+    if (form.dataset.busy === "true") return false;
+    if (hasDraft()) {
+      notify("Save or clear your current meal draft before opening another meal.");
+      form.scrollIntoView({ block: "center" });
+      return false;
+    }
+    container.replaceChildren();
+    $("#meal-name").value = meal.meal_name;
+    $("#meal-category").value = meal.meal_category || "uncategorized";
+    meal.items.forEach((item) => add(item, false));
+    container.querySelector("input").focus();
+    if (edit) {
+      editing = { id: meal.id, date: meal.consumed_on };
+      form.dataset.submitLabel = "Save changes";
+      form.querySelector('[type="submit"]').textContent = "Save changes";
+      $("#clear-meal").textContent = "Cancel editing";
+      $("#meal-edit-status").textContent =
+        `Editing ${meal.meal_name} from ${meal.consumed_on}. Changes stay on that date.`;
+    }
+    notify(
+      edit
+        ? "Meal ready to edit. Save changes when finished."
+        : "Meal copied to your draft. Choose a date, adjust servings, then save.",
+    );
+    changed();
+    return true;
+  }
   return {
     items,
-    reset,
-    reuse(meal) {
+    hasDraft,
+    snapshot: () => ({
+      meal_name: $("#meal-name").value,
+      meal_category: $("#meal-category").value,
+      items: items(),
+      editing,
+    }),
+    restore(draft) {
+      return load(
+        { ...draft, id: draft.editing?.id, consumed_on: draft.editing?.date },
+        Boolean(draft.editing),
+      );
+    },
+    addFood(food) {
       if (form.dataset.busy === "true") return;
-      // Preserve an existing draft rather than silently replacing entered food.
-      const hasDraft =
-        $("#meal-name").value.trim() ||
-        items().some((item) =>
-          Object.entries(item).some(([key, value]) =>
-            key === "servings" ? value !== "1" : value !== "",
-          ),
-        );
-      if (hasDraft) {
-        notify("Save or clear your current meal draft before reusing a meal.");
-        form.scrollIntoView({ block: "center" });
+      const draft = items();
+      if (
+        draft.length === 1 &&
+        Object.entries(draft[0]).every(([key, value]) =>
+          key === "servings" ? value === "1" : value === "",
+        )
+      )
+        container.replaceChildren();
+      if (container.children.length >= 50) {
+        notify("A meal can contain up to 50 foods.");
         return;
       }
-      container.replaceChildren();
-      $("#meal-name").value = meal.meal_name;
-      meal.items.forEach((item) => add(item, false));
-      container.querySelector("input").focus();
-      notify("Meal copied to your draft. Choose a date, adjust servings, then save.");
+      add({ ...food, servings: 1 });
+      notify("Food added to your draft. Adjust servings before saving.");
     },
+    reset,
+    editing: () => editing,
+    reuse: (meal) => load(meal),
+    edit: (meal) => load(meal, true),
   };
 }

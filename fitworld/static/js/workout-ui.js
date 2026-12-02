@@ -14,7 +14,8 @@ import {
 } from "./client.js";
 
 let catalog = [],
-  scheduled = null;
+  scheduled = null,
+  loggingInitialized = false;
 
 export function workoutCard(workout) {
   const button = el("button", "workout-card");
@@ -83,6 +84,12 @@ export function showWorkout(workout) {
 }
 
 export function openLog(workoutId, date = localDate(), scheduleId = null) {
+  if (!catalog.length || (workoutId && !catalog.some((item) => item.id === workoutId))) {
+    notify(
+      "Workout details are unavailable. Retry workout suggestions or use the manual workout form.",
+    );
+    return;
+  }
   const form = $("#workout-log-form");
   form.reset();
   form.querySelector(".form-error").hidden = true;
@@ -143,6 +150,8 @@ export function initWorkoutLogging(workouts) {
     select.append(option);
   });
   $("#open-workout-log").disabled = !workouts.length;
+  if (loggingInitialized) return;
+  loggingInitialized = true;
   $("#open-workout-log").addEventListener("click", () => openLog());
   select.addEventListener("change", renderExerciseFields);
   $("#workout-log-form").addEventListener("submit", (event) =>

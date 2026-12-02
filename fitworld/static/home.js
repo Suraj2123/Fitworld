@@ -18,11 +18,18 @@ import {
 } from "./js/client.js";
 import { renderWorkouts, renderMeals, renderNutrition } from "./js/activity-ui.js";
 import { initWorkoutLogging, renderCards, renderSchedule } from "./js/workout-ui.js";
-import { renderWeeklyGoal, weeklyGoalLoading, weeklyGoalError } from "./js/weekly-goal-ui.js";
+import { renderWeeklyGoal } from "./js/weekly-goal-ui.js";
 
 import { initMealComposer } from "./js/meal-composer.js";
 
+import { initMealSearch } from "./js/meal-search.js";
+import { initMealRecovery } from "./js/meal-recovery.js";
+import { initManualWorkout } from "./js/manual-workout.js";
+import { initMealLibrary } from "./js/meal-library.js";
 const mealComposer = initMealComposer();
+const mealLibrary = initMealLibrary(mealComposer);
+const mealSearch = initMealSearch(mealComposer, mealLibrary);
+const manualWorkout = initManualWorkout();
 const dateInput = $("#home-date");
 dateInput.value = new URLSearchParams(location.search).get("date") || localDate();
 if (!dateInput.value || dateInput.value > localDate() || dateInput.value < "1900-01-01")
@@ -31,49 +38,84 @@ dateInput.max = localDate();
 let revision = 0;
 function updateDateLabels() {
   const label = dateLabel(dateInput.value, { month: "long", day: "numeric", year: "numeric" });
-  $("#logging-date").textContent = `Food and manual workouts will be saved for ${label}.`;
-  $("#food-date-note").textContent = `Saving this meal for ${label}.`;
-  $("#workout-date-note").textContent = `Saving this workout for ${label}.`;
+  $("#logging-date").textContent =
+    `New entries will be saved for ${label}. Edits keep the original entry’s date.`;
+  $("#food-date-note").textContent =
+    `Saving this meal for ${mealComposer.editing() ? dateLabel(mealComposer.editing().date) : label}.`;
+  $("#workout-date-note").textContent =
+    `Saving this workout for ${manualWorkout.editing() ? dateLabel(manualWorkout.editing().date) : label}.`;
   $("#next-day").disabled = dateInput.value >= localDate();
   $("#previous-day").disabled = dateInput.value <= "1900-01-01";
   $("#today-button").disabled = dateInput.value === localDate();
 }
 updateDateLabels();
+$("#food-form").addEventListener("meal:draft", updateDateLabels);
+$("#workout-form").addEventListener("workout:draft", updateDateLabels);
+
+function sectionError(container, message, retry) {
+  container.removeAttribute("aria-busy");
+  empty(container, message);
+  const button = el("button", "secondary-button", "Retry");
+  button.type = "button";
+  button.addEventListener("click", retry);
+  container.append(button);
+}
 
 async function refresh() {
   const current = ++revision,
     selected = dateInput.value || localDate();
-  const goal = $("#weekly-goal");
-  weeklyGoalLoading(goal);
   updateDateLabels();
-  $("#today-stats").setAttribute("aria-busy", "true");
-  $("#today-stats").replaceChildren(el("p", "muted", "Loading your day…"));
+  async function section(selector, load, render, failure) {
+    const container = $(selector);
+    async function run() {
+      if (current !== revision) return;
+      container.setAttribute("aria-busy", "true");
+      empty(container, "Loading…");
+      try {
+        const data = await load();
+        if (current !== revision) return;
+        render(data);
+      } catch {
+        if (current !== revision) return;
+        failure?.();
+        sectionError(container, "This section couldn’t load. Try again.", run);
+      } finally {
+        if (current === revision) container.removeAttribute("aria-busy");
+      }
+    }
+    return run();
+  }
   $("#today-muscles").textContent = "";
   $("#daily-nutrition").replaceChildren();
   $("#calorie-total").textContent = "—";
   $("#workout-total").textContent = "—";
   empty($("#food-list"), "Loading food entries…");
   empty($("#today-workouts"), "Loading workouts…");
-  let day, recent, upcoming, weekly;
-  try {
-    [day, recent, upcoming, weekly] = await Promise.all([
-      api(`activity?date=${selected}`),
-      api("activity/recent"),
-      api(`schedule?from=${localDate()}&to=${addDays(localDate(), 6)}`),
-      api(`progress/weekly?date=${selected}&today=${localDate()}`).catch(() => null),
-    ]);
-  } catch (error) {
-    if (current !== revision) return;
-    weeklyGoalError(goal);
-    $("#today-stats").removeAttribute("aria-busy");
-    empty($("#today-stats"), "Could not load this day. Select the date again to retry.");
-    empty($("#food-list"), "Food entries could not be loaded.");
-    empty($("#today-workouts"), "Workouts could not be loaded.");
-    throw error;
-  }
-  if (current !== revision) return;
-  if (weekly) renderWeeklyGoal(goal, weekly);
-  else weeklyGoalError(goal);
+  await Promise.all([
+    section(
+      "#today-stats",
+      () => api(`activity?date=${selected}`),
+      renderDay,
+      () => {
+        empty($("#food-list"), "Food entries could not be loaded. Retry your daily check-in.");
+        empty($("#today-workouts"), "Workouts could not be loaded. Retry your daily check-in.");
+      },
+    ),
+    section(
+      "#weekly-goal",
+      () => api(`progress/weekly?date=${selected}&today=${localDate()}`),
+      (data) => renderWeeklyGoal($("#weekly-goal"), data),
+    ),
+    section(
+      "#home-schedule",
+      () => api(`schedule?from=${localDate()}&to=${addDays(localDate(), 6)}`),
+      (data) => renderSchedule($("#home-schedule"), data.schedule),
+    ),
+    section("#recent-workouts", () => api("activity/recent"), renderRecent),
+  ]);
+}
+
+function renderDay(day) {
   const summary = day.summary,
     stats = $("#today-stats");
   stats.replaceChildren(
@@ -107,9 +149,11 @@ async function refresh() {
   renderNutrition($("#daily-nutrition"), day.nutrition);
   $("#calorie-total").textContent = number(day.nutrition.calories.known_total, 0);
   $("#workout-total").textContent = number(summary.duration_minutes);
-  renderWorkouts($("#today-workouts"), day);
-  renderMeals($("#food-list"), day, mealComposer.reuse);
-  renderSchedule($("#home-schedule"), upcoming.schedule);
+  renderWorkouts($("#today-workouts"), day, manualWorkout.edit, manualWorkout.reuse);
+  renderMeals($("#food-list"), day, mealComposer.reuse, mealComposer.edit, mealLibrary.favorite);
+}
+
+function renderRecent(recent) {
   const container = $("#recent-workouts");
   container.replaceChildren();
   if (!recent.workouts.length)
@@ -131,7 +175,6 @@ async function refresh() {
     );
     container.append(card);
   });
-  $("#page-error").hidden = true;
 }
 
 function selectDate(value) {
@@ -139,6 +182,7 @@ function selectDate(value) {
   dateInput.value = value;
   history.replaceState({}, "", `/home?date=${value}`);
   refresh().catch(showError);
+  document.dispatchEvent(new Event("fitworld:date"));
 }
 dateInput.addEventListener("change", () => selectDate(dateInput.value));
 $("#previous-day").addEventListener("click", () => selectDate(addDays(dateInput.value, -1)));
@@ -150,25 +194,32 @@ $("#jump-food").addEventListener("click", () => {
 $("#food-form").addEventListener("submit", (event) =>
   saveForm(event, async (data) => {
     const items = mealComposer.items(),
-      selected = dateInput.value;
+      selected = mealComposer.editing()?.date || dateInput.value;
     if (items.some((item) => !item.food_name)) throw new Error("Enter a name for every food.");
-    const controls = [...$("#food-form").querySelectorAll("input, button, textarea")];
+    const controls = [...$("#food-form").querySelectorAll("input, select, button, textarea")];
     const disabled = controls.map((control) => control.disabled);
     controls.forEach((control) => {
       control.disabled = true;
     });
     try {
-      await api("activity/meals", "POST", {
-        meal_name: data.meal_name.trim() || items[0].food_name,
-        consumed_on: selected,
-        items,
-      });
+      await api(
+        mealComposer.editing() ? `activity/meals/${mealComposer.editing().id}` : "activity/meals",
+        mealComposer.editing() ? "PUT" : "POST",
+        {
+          meal_name: data.meal_name.trim() || items[0].food_name,
+          consumed_on: selected,
+          meal_category: data.meal_category,
+          items,
+        },
+      );
     } finally {
       controls.forEach((control, index) => {
         control.disabled = disabled[index];
       });
     }
     mealComposer.reset();
+    mealLibrary.refresh();
+    mealSearch.refresh();
     $("#meal-items input").focus();
     notify(`Meal saved for ${dateLabel(selected)}.`);
     refresh().catch(showError);
@@ -177,33 +228,71 @@ $("#food-form").addEventListener("submit", (event) =>
 $("#workout-form").addEventListener("submit", (event) =>
   saveForm(event, async (data) => {
     if (!data.workout_name.trim()) throw new Error("Enter a workout name.");
-    const selected = dateInput.value;
-    await api("activity/workouts", "POST", { ...data, performed_on: selected });
-    $("#workout-form").reset();
+    const selected = manualWorkout.editing()?.date || dateInput.value;
+    const controls = [...$("#workout-form").querySelectorAll("input, select, textarea, button")];
+    const disabled = controls.map((control) => control.disabled);
+    controls.forEach((control) => {
+      control.disabled = true;
+    });
+    try {
+      await api(
+        manualWorkout.editing()
+          ? `activity/workouts/${manualWorkout.editing().id}`
+          : "activity/workouts",
+        manualWorkout.editing() ? "PUT" : "POST",
+        { ...data, performed_on: selected },
+      );
+    } finally {
+      controls.forEach((control, index) => {
+        control.disabled = disabled[index];
+      });
+    }
+    manualWorkout.reset();
     $("#workout-name").focus();
     notify(`Workout saved for ${dateLabel(selected)}.`);
     refresh().catch(showError);
   }),
 );
 document.addEventListener("fitworld:activity", (event) => {
+  mealLibrary.refresh();
+  mealSearch.refresh();
   dateInput.value = event.detail.date;
   history.replaceState({}, "", `/home?date=${dateInput.value}`);
   refresh().catch(showError);
+  document.dispatchEvent(new Event("fitworld:date"));
 });
 
+async function loadCatalog() {
+  $("#open-workout-log").disabled = true;
+  try {
+    const data = await api("workouts");
+    initWorkoutLogging(data.workouts);
+    renderCards($("#home-suggestions"), data.workouts.slice(0, 4));
+  } catch {
+    sectionError($("#home-suggestions"), "Workout suggestions couldn’t load.", loadCatalog);
+  }
+}
+async function loadRoutine() {
+  try {
+    const routines = await api(`routines?today=${localDate()}`);
+    $("#home-routine").textContent = routines.current
+      ? routines.current.is_finished
+        ? "Your last plan is complete. Find your next rhythm."
+        : `Your rhythm: ${routines.current.name}. Keep showing up for you.`
+      : "Your next chapter can start with a single session.";
+  } catch {
+    sectionError($("#home-routine"), "Your routine couldn’t load.", loadRoutine);
+  }
+}
 async function boot() {
-  await session;
-  const [workouts, routines] = await Promise.all([
-    api("workouts"),
-    api(`routines?today=${localDate()}`),
+  const account = await session;
+  initMealRecovery(mealComposer, account.user.id, () => dateInput.value, selectDate);
+  await Promise.all([
+    loadCatalog(),
+    loadRoutine(),
+    refresh(),
+    mealLibrary.refresh(),
+    mealSearch.refresh(),
   ]);
-  initWorkoutLogging(workouts.workouts);
-  renderCards($("#home-suggestions"), workouts.workouts.slice(0, 4));
-  $("#home-routine").textContent = routines.current
-    ? routines.current.is_finished
-      ? "Your last plan is complete. Find your next rhythm."
-      : `Your rhythm: ${routines.current.name}. Keep showing up for you.`
-    : "Your next chapter can start with a single session.";
-  await refresh();
 }
 boot().catch(showError);
