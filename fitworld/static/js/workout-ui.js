@@ -14,7 +14,8 @@ import {
 } from "./client.js";
 
 let catalog = [],
-  scheduled = null;
+  scheduled = null,
+  loggingInitialized = false;
 
 export function workoutCard(workout) {
   const button = el("button", "workout-card");
@@ -149,6 +150,8 @@ export function initWorkoutLogging(workouts) {
     select.append(option);
   });
   $("#open-workout-log").disabled = !workouts.length;
+  if (loggingInitialized) return;
+  loggingInitialized = true;
   $("#open-workout-log").addEventListener("click", () => openLog());
   select.addEventListener("change", renderExerciseFields);
   $("#workout-log-form").addEventListener("submit", (event) =>
